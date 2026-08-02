@@ -4,6 +4,8 @@ By Rodolfo Terriquez.
 
 Workflowy Sync is an Obsidian plugin that connects your vault to Workflowy so you can quickly send content, embed live outlines, and sync mapped notes.
 
+More from this collection: [Workflowy tools by Rodolfo](https://madebyrodolfo.com/workflowy/).
+
 ## What it does today
 
 - Send the current selection, or the current line when nothing is selected, to Workflowy
