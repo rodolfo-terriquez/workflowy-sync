@@ -154,6 +154,22 @@ export class WorkflowySettingTab extends PluginSettingTab {
 						this.plugin.settings.embedShowCompleted = value;
 						await this.plugin.saveSettings();
 					});
+				});
+
+		new Setting(containerEl)
+			.setName("Maximum outline depth")
+			.setDesc("Choose how many levels each live code block loads and displays; higher values may refresh more slowly.")
+			.addDropdown((dropdown) => {
+				dropdown
+					.addOption("3", "3 levels (default)")
+					.addOption("5", "5 levels")
+					.addOption("10", "10 levels")
+					.addOption("0", "All levels")
+					.setValue(String(this.plugin.settings.embedMaxDepth))
+					.onChange(async (value) => {
+						this.plugin.settings.embedMaxDepth = Number(value) as typeof this.plugin.settings.embedMaxDepth;
+						await this.plugin.saveSettings();
+					});
 			});
 
 		containerEl.createEl("p", {

@@ -23,6 +23,7 @@ export interface WorkflowyPluginSettings {
 	defaultTargetLabel: string;
 	includeObsidianBacklink: boolean;
 	embedShowCompleted: boolean;
+	embedMaxDepth: 0 | 3 | 5 | 10;
 	recentTargetNodeIds: string[];
 	mappings: SyncMapping[];
 }

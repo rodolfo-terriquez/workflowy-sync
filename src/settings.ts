@@ -6,6 +6,7 @@ export const DEFAULT_SETTINGS: WorkflowyPluginSettings = {
 	defaultTargetLabel: "",
 	includeObsidianBacklink: true,
 	embedShowCompleted: true,
+	embedMaxDepth: 3,
 	recentTargetNodeIds: [],
 	mappings: [],
 };

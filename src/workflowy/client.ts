@@ -43,6 +43,7 @@ interface CachedValue<TValue> {
 
 interface CachedSubtree extends CachedValue<WorkflowyNode> {
 	complete: boolean;
+	availableDepth: number;
 }
 
 interface WorkflowySnapshotCache {
@@ -58,6 +59,7 @@ interface WorkflowyGetNodeTreeOptions {
 	forceRefresh?: boolean;
 	freshness?: WorkflowyTreeFreshness;
 	allowFullSnapshotFallback?: boolean;
+	maxDepth?: number | null;
 }
 
 export interface WorkflowyLlmNode {
@@ -259,10 +261,10 @@ export class WorkflowyClient {
 		const matchingTarget = targets.find((target) => target.key.toLowerCase() === identifier.toLowerCase());
 
 		if (matchingTarget) {
-			return await this.getTargetTree(matchingTarget, freshness, allowFullSnapshotFallback);
+			return await this.getTargetTree(matchingTarget, freshness, allowFullSnapshotFallback, options.maxDepth);
 		}
 
-		return await this.getNodeRootTree(identifier, freshness, allowFullSnapshotFallback);
+		return await this.getNodeRootTree(identifier, freshness, allowFullSnapshotFallback, options.maxDepth);
 	}
 
 	async createNode(options: {
@@ -372,33 +374,43 @@ export class WorkflowyClient {
 		identifier: string,
 		freshness: WorkflowyTreeFreshness,
 		allowFullSnapshotFallback: boolean,
+		maxDepth?: number | null,
 	): Promise<WorkflowyNode> {
 		if (freshness === "cache-first") {
-			const cachedSubtree = this.getCachedSubtree(identifier, { requireFresh: true });
+			const cachedSubtree = this.getCachedSubtree(identifier, {
+				requireFresh: true,
+				minimumDepth: maxDepth,
+			});
 			if (cachedSubtree) {
 				return this.cloneNode(cachedSubtree.value);
 			}
 
-			const staleSubtree = this.getCachedSubtree(identifier, { requireFresh: false });
+			const staleSubtree = this.getCachedSubtree(identifier, {
+				requireFresh: false,
+				minimumDepth: maxDepth,
+			});
 			if (staleSubtree) {
-				void this.fetchAndCacheSubtree(identifier).catch(() => undefined);
+				void this.fetchAndCacheSubtree(identifier, maxDepth).catch(() => undefined);
 				return this.cloneNode(staleSubtree.value);
 			}
 
 			const snapshotTree = await this.getTreeFromSnapshot(identifier, { refreshIfStale: false });
 			if (snapshotTree) {
-				void this.fetchAndCacheSubtree(identifier).catch(() => undefined);
+				void this.fetchAndCacheSubtree(identifier, maxDepth).catch(() => undefined);
 				return snapshotTree;
 			}
 		}
 
 		try {
-			const subtreeResult = await this.fetchAndCacheSubtree(identifier);
-			if (subtreeResult.complete || !allowFullSnapshotFallback) {
+			const subtreeResult = await this.fetchAndCacheSubtree(identifier, maxDepth);
+			if ((maxDepth !== undefined && maxDepth !== null) || subtreeResult.complete || !allowFullSnapshotFallback) {
 				return this.cloneNode(subtreeResult.root);
 			}
 		} catch {
-			const cachedSubtree = this.getCachedSubtree(identifier, { requireFresh: false });
+			const cachedSubtree = this.getCachedSubtree(identifier, {
+				requireFresh: false,
+				minimumDepth: maxDepth,
+			});
 			if (cachedSubtree) {
 				return this.cloneNode(cachedSubtree.value);
 			}
@@ -430,27 +442,37 @@ export class WorkflowyClient {
 		target: WorkflowyTarget,
 		freshness: WorkflowyTreeFreshness,
 		allowFullSnapshotFallback: boolean,
+		maxDepth?: number | null,
 	): Promise<WorkflowyNode> {
 		if (freshness === "cache-first") {
-			const cachedSubtree = this.getCachedSubtree(target.key, { requireFresh: true });
+			const cachedSubtree = this.getCachedSubtree(target.key, {
+				requireFresh: true,
+				minimumDepth: maxDepth,
+			});
 			if (cachedSubtree) {
 				return this.normalizeTargetRoot(target, cachedSubtree.value);
 			}
 
-			const staleSubtree = this.getCachedSubtree(target.key, { requireFresh: false });
+			const staleSubtree = this.getCachedSubtree(target.key, {
+				requireFresh: false,
+				minimumDepth: maxDepth,
+			});
 			if (staleSubtree) {
-				void this.fetchAndCacheSubtree(target.key).catch(() => undefined);
+				void this.fetchAndCacheSubtree(target.key, maxDepth).catch(() => undefined);
 				return this.normalizeTargetRoot(target, staleSubtree.value);
 			}
 		}
 
 		try {
-			const subtreeResult = await this.fetchAndCacheSubtree(target.key);
-			if (subtreeResult.complete || !allowFullSnapshotFallback) {
+			const subtreeResult = await this.fetchAndCacheSubtree(target.key, maxDepth);
+			if ((maxDepth !== undefined && maxDepth !== null) || subtreeResult.complete || !allowFullSnapshotFallback) {
 				return this.normalizeTargetRoot(target, subtreeResult.root);
 			}
 		} catch {
-			const cachedSubtree = this.getCachedSubtree(target.key, { requireFresh: false });
+			const cachedSubtree = this.getCachedSubtree(target.key, {
+				requireFresh: false,
+				minimumDepth: maxDepth,
+			});
 			if (cachedSubtree) {
 				return this.normalizeTargetRoot(target, cachedSubtree.value);
 			}
@@ -484,12 +506,22 @@ export class WorkflowyClient {
 
 	private getCachedSubtree(
 		identifier: string,
-		options: { requireFresh: boolean },
+		options: { requireFresh: boolean; minimumDepth?: number | null },
 	): CachedSubtree | null {
 		const now = Date.now();
 		for (const cacheKey of this.getSubtreeLookupKeys(identifier)) {
 			const cachedSubtree = this.cachedSubtrees.get(cacheKey);
 			if (!cachedSubtree) {
+				continue;
+			}
+			if (options.minimumDepth === null && !cachedSubtree.complete) {
+				continue;
+			}
+			if (
+				typeof options.minimumDepth === "number"
+				&& !cachedSubtree.complete
+				&& cachedSubtree.availableDepth < options.minimumDepth
+			) {
 				continue;
 			}
 			if (!options.requireFresh || now - cachedSubtree.fetchedAt < WorkflowyClient.subtreeCacheTtlMs) {
@@ -512,11 +544,17 @@ export class WorkflowyClient {
 		return [...keys];
 	}
 
-	private cacheSubtree(identifier: string, subtree: WorkflowyNode, complete: boolean): void {
+	private cacheSubtree(
+		identifier: string,
+		subtree: WorkflowyNode,
+		complete: boolean,
+		availableDepth: number,
+	): void {
 		const cachedSubtree: CachedSubtree = {
 			value: this.cloneNode(subtree),
 			fetchedAt: Date.now(),
 			complete,
+			availableDepth,
 		};
 
 		for (const cacheKey of this.getSubtreeLookupKeys(identifier)) {
@@ -542,17 +580,55 @@ export class WorkflowyClient {
 		};
 	}
 
-	private async fetchAndCacheSubtree(identifier: string): Promise<{ root: WorkflowyNode; complete: boolean }> {
-		return await this.runSharedRequest(`subtree:${identifier}`, async () => {
+	private async fetchAndCacheSubtree(
+		identifier: string,
+		maxDepth?: number | null,
+	): Promise<{ root: WorkflowyNode; complete: boolean }> {
+		const requestedDepth = maxDepth === undefined ? "default" : maxDepth === null ? "all" : String(maxDepth);
+		return await this.runSharedRequest(`subtree:${identifier}:${requestedDepth}`, async () => {
 			const llmRoot = await this.readLlmDocument(identifier, WorkflowyClient.llmSubtreeDepth);
+			if (maxDepth !== undefined) {
+				await this.hydrateLlmTreeToDepth(llmRoot, maxDepth);
+			}
 			const subtreeRoot = this.buildWorkflowyTreeFromLlm(identifier, llmRoot, null, true);
 			const complete = !this.llmTreeHasTruncation(llmRoot);
-			this.cacheSubtree(identifier, subtreeRoot, complete);
+			this.cacheSubtree(identifier, subtreeRoot, complete, this.getLlmTreeAvailableDepth(llmRoot));
 			return {
 				root: subtreeRoot,
 				complete,
 			};
 		});
+	}
+
+	private async hydrateLlmTreeToDepth(
+		node: WorkflowyLlmNode,
+		maxDepth: number | null,
+		depth = 1,
+		ancestorRefs = new Set<string>(),
+	): Promise<void> {
+		if (maxDepth !== null && depth >= maxDepth) {
+			return;
+		}
+		if (ancestorRefs.has(node.ref)) {
+			return;
+		}
+
+		const nextAncestorRefs = new Set(ancestorRefs);
+		nextAncestorRefs.add(node.ref);
+
+		if (node.hasMoreChildren) {
+			const expandedNode = await this.readLlmDocument(node.ref, WorkflowyClient.llmSubtreeDepth);
+			node.name = expandedNode.name;
+			node.note = expandedNode.note;
+			node.layoutMode = expandedNode.layoutMode;
+			node.completed = expandedNode.completed;
+			node.hasMoreChildren = expandedNode.hasMoreChildren;
+			node.children = expandedNode.children;
+		}
+
+		for (const child of node.children) {
+			await this.hydrateLlmTreeToDepth(child, maxDepth, depth + 1, nextAncestorRefs);
+		}
 	}
 
 	private buildWorkflowyTreeFromLlm(
@@ -594,6 +670,20 @@ export class WorkflowyClient {
 		}
 
 		return node.children.some((child) => this.llmTreeHasTruncation(child));
+	}
+
+	private getLlmTreeAvailableDepth(node: WorkflowyLlmNode, depth = 1): number {
+		if (node.hasMoreChildren) {
+			return depth;
+		}
+
+		return node.children.reduce(
+			(availableDepth, child) => Math.min(
+				availableDepth,
+				this.getLlmTreeAvailableDepth(child, depth + 1),
+			),
+			Number.POSITIVE_INFINITY,
+		);
 	}
 
 	private async ensureFullSnapshot(options: {

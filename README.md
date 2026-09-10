@@ -50,7 +50,7 @@ node: https://workflowy.com/#/your-node-id
 ```
 ````
 
-The block renders the target node and its subtree, shows the last refresh time, and includes a manual refresh button.
+The block renders the target node and its subtree, shows the last refresh time, and includes a manual refresh button. In plugin settings, **Maximum outline depth** can be set to 3, 5, 10, or all levels; deeper embeds may refresh more slowly.
 
 ## Sync mappings
 

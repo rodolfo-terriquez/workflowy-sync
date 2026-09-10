@@ -53,6 +53,9 @@ export default class WorkflowySyncPlugin extends Plugin {
 		this.settings = {
 			...DEFAULT_SETTINGS,
 			...loadedSettings,
+			embedMaxDepth: [0, 3, 5, 10].includes(Number(loadedSettings?.embedMaxDepth))
+				? loadedSettings?.embedMaxDepth as WorkflowyPluginSettings["embedMaxDepth"]
+				: DEFAULT_SETTINGS.embedMaxDepth,
 			recentTargetNodeIds: loadedSettings?.recentTargetNodeIds ?? [...DEFAULT_SETTINGS.recentTargetNodeIds],
 			mappings: (loadedSettings?.mappings ?? [...DEFAULT_SETTINGS.mappings]).map((mapping) => ({
 				...mapping,

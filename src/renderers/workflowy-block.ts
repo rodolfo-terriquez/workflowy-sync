@@ -69,9 +69,13 @@ export class WorkflowyBlockRenderer extends MarkdownRenderChild {
 		}
 
 		try {
+			const maxDepth = this.plugin.settings.embedMaxDepth === 0
+				? null
+				: this.plugin.settings.embedMaxDepth;
 			const rootNode = await client.getNodeTree(config.node, {
 				freshness: forceRefresh ? "refresh-root" : "cache-first",
 				allowFullSnapshotFallback: false,
+				maxDepth,
 			});
 			statusEl.setText(`Updated ${new Date().toLocaleTimeString()}`);
 			await this.renderTree(rootNode, contentEl);
@@ -94,18 +98,18 @@ export class WorkflowyBlockRenderer extends MarkdownRenderChild {
 
 		const listEl = containerEl.createEl("ul", { cls: "workflowy-sync-tree" });
 		if (visibleRoot) {
-			await this.renderNode(rootNode, listEl);
+			await this.renderNode(rootNode, listEl, 1);
 			return;
 		}
 
 		for (const child of rootNode.children ?? []) {
 			if (this.shouldRenderNode(child)) {
-				await this.renderNode(child, listEl);
+				await this.renderNode(child, listEl, 2);
 			}
 		}
 	}
 
-	private async renderNode(node: WorkflowyNode, parentEl: HTMLElement): Promise<void> {
+	private async renderNode(node: WorkflowyNode, parentEl: HTMLElement, depth: number): Promise<void> {
 		const itemEl = parentEl.createEl("li", { cls: "workflowy-sync-tree-item" });
 		if (node.completedAt) {
 			itemEl.addClass("is-completed");
@@ -146,11 +150,15 @@ export class WorkflowyBlockRenderer extends MarkdownRenderChild {
 			);
 		}
 
-		const visibleChildren = (node.children ?? []).filter((child) => this.shouldRenderNode(child));
+		const depthLimitReached = this.plugin.settings.embedMaxDepth !== 0
+			&& depth >= this.plugin.settings.embedMaxDepth;
+		const visibleChildren = depthLimitReached
+			? []
+			: (node.children ?? []).filter((child) => this.shouldRenderNode(child));
 		if (visibleChildren.length > 0) {
 			const childrenEl = itemEl.createEl("ul", { cls: "workflowy-sync-tree" });
 			for (const child of visibleChildren) {
-				await this.renderNode(child, childrenEl);
+				await this.renderNode(child, childrenEl, depth + 1);
 			}
 		}
 	}
