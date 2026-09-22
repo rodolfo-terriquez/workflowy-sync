@@ -36,6 +36,10 @@ export interface WorkflowyNode {
 	parent_id?: string | null;
 	data: {
 		layoutMode?: string;
+		mirror?: {
+			origin_id?: string | null;
+			mirror_ids?: string[];
+		};
 	};
 	createdAt: number;
 	modifiedAt: number;

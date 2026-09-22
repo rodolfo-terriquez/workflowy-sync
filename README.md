@@ -80,6 +80,7 @@ Sync mappings connect one Workflowy item to one Obsidian note.
 - Sync mappings are not full bidirectional merge sync yet.
 - Conflicts are not merged automatically.
 - Reverse sync works best with headings, bullets, todos, and simple item notes.
+- Obsidian → Workflowy reverse sync stops before making changes when the mapped root or subtree contains a mirror or a mirror origin. Mirror relationships are not flattened or round-tripped as ordinary Markdown nodes.
 
 ## Privacy and network use
 

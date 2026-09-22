@@ -5,6 +5,7 @@ import { extractSyncSectionMarkdown } from "./section-content";
 import { ConfirmModal } from "../ui/confirm-modal";
 import type { WorkflowyLlmEditOperation, WorkflowyLlmInsertItem, WorkflowyLlmNode } from "../workflowy/client";
 import { sanitizeWorkflowyContent } from "../workflowy/markdown";
+import { assertReverseSyncMirrorSafe } from "./mirror-safety";
 
 interface WorkflowyDraftNode {
 	name: string;
@@ -36,10 +37,19 @@ export async function syncObsidianToWorkflowy(
 		throw new Error(`Could not find the Obsidian note at ${mapping.obsidianPath}.`);
 	}
 
+	const inspectedTree = await client.getCompleteNodeTreeForReverseSync(mapping.wfNodeId);
+	let mirrorAwareRoot: WorkflowyNode;
+	try {
+		mirrorAwareRoot = await client.getMirrorAwareNode(mapping.wfNodeId);
+	} catch (error) {
+		const detail = error instanceof Error ? ` ${error.message}` : "";
+		throw new Error(`Reverse sync stopped because Workflowy mirror safety could not be verified.${detail}`);
+	}
+	assertReverseSyncMirrorSafe(mirrorAwareRoot);
+	assertReverseSyncMirrorSafe(inspectedTree.node);
+
 	const noteContent = await plugin.app.vault.cachedRead(noteFile);
-	const rootNode = await client.getNodeTree(mapping.wfNodeId, {
-		freshness: options.allowOverwritePrompt === false ? "cache-first" : "refresh-root",
-	});
+	const rootNode = inspectedTree.node;
 	const sourceMarkdown = extractSourceMarkdown(noteContent, mapping.obsidianSectionHeading);
 	const desiredRoot = parseMarkdownToWorkflowyTree(
 		sourceMarkdown,
@@ -47,7 +57,7 @@ export async function syncObsidianToWorkflowy(
 	);
 	await confirmFirstWorkflowyOverwrite(plugin, mapping, rootNode, noteFile.path, options.allowOverwritePrompt ?? true);
 	const syncedAt = new Date().toISOString();
-	await syncDraftNodeToWorkflowy(client, rootNode, desiredRoot, true);
+	await syncDraftNodeToWorkflowy(client, rootNode, desiredRoot, true, inspectedTree.llmRoot);
 	await plugin.markMappingSynced(mapping.id, syncedAt, rootNode.name.trim() || mapping.wfNodeLabel || mapping.wfNodeId);
 
 	return {
@@ -66,12 +76,12 @@ async function syncDraftNodeToWorkflowy(
 	existingNode: WorkflowyNode,
 	desiredNode: WorkflowyDraftNode,
 	isRoot: boolean,
+	inspectedLlmRoot: WorkflowyLlmNode,
 ): Promise<void> {
 	await syncSingleNodeMetadata(client, existingNode, desiredNode, isRoot);
 
-	const llmRoot = await client.readLlmDocument(existingNode.id, 1);
-	const operations = buildLlmReplaceOperations(llmRoot, desiredNode);
-	await client.editLlmDocument(llmRoot.ref, operations);
+	const operations = buildLlmReplaceOperations(inspectedLlmRoot, desiredNode);
+	await client.editLlmDocument(inspectedLlmRoot.ref, operations);
 
 	if (!treeContainsItemNotes(desiredNode.children)) {
 		return;

@@ -1,12 +1,13 @@
 {
 	"name": "workflowy-sync",
-	"version": "1.0.3",
+	"version": "1.0.4",
 	"description": "Quickly send content to Workflowy, embed live outlines, and sync Workflowy items with notes.",
 	"main": "main.js",
 	"type": "module",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
 		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+		"test": "node -e \"require('node:fs').mkdirSync('.tmp/tests', { recursive: true })\" && esbuild tests/mirror-safety.test.ts tests/workflowy-client.test.ts --bundle --platform=node --target=node20 --outdir=.tmp/tests --out-extension:.js=.cjs --format=cjs --alias:obsidian=./tests/obsidian-stub.ts && node --test .tmp/tests/*.test.cjs",
 		"version": "node version-bump.mjs && git add manifest.json versions.json",
 		"lint": "eslint ."
 	},

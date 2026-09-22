@@ -67,6 +67,7 @@ export interface WorkflowyLlmNode {
 	name: string;
 	note: string | null;
 	layoutMode?: string;
+	mirrorOriginRef?: string | null;
 	completed: boolean;
 	hasMoreChildren: boolean;
 	children: WorkflowyLlmNode[];
@@ -111,6 +112,7 @@ export class WorkflowyClient {
 
 	private readonly apiKey: string;
 	private readonly apiBaseUrl = "https://workflowy.com/api/v1";
+	private readonly mirrorApiBaseUrl = "https://beta.workflowy.com/api/v1";
 	private readonly llmBaseUrl = "https://beta.workflowy.com/api/llm/doc";
 	private cachedTargets: CachedValue<WorkflowyTarget[]> | null = null;
 	private fullSnapshotCache: WorkflowySnapshotCache | null = null;
@@ -318,26 +320,20 @@ export class WorkflowyClient {
 	}
 
 	async completeNode(id: string): Promise<void> {
-		await this.requestBetaStatus("/complete-item/", {
-			item_id: id,
-		});
+		await this.requestStatus(`/nodes/${encodeURIComponent(id)}/complete`, "POST");
 		this.invalidateSubtreeCaches();
 		void this.refreshNode(id).catch(() => undefined);
 	}
 
 	async uncompleteNode(id: string): Promise<void> {
-		await this.requestBetaStatus("/uncomplete-item/", {
-			item_id: id,
-		});
+		await this.requestStatus(`/nodes/${encodeURIComponent(id)}/uncomplete`, "POST");
 		this.invalidateSubtreeCaches();
 		void this.refreshNode(id).catch(() => undefined);
 	}
 
 	async deleteNode(id: string): Promise<void> {
 		const parentId = this.findCachedParentId(id);
-		await this.requestBetaStatus("/delete-item/", {
-			item_id: id,
-		});
+		await this.requestStatus(`/nodes/${encodeURIComponent(id)}`, "DELETE");
 		this.removeNodeFromSnapshot(id);
 		this.invalidateSubtreeCaches();
 		if (parentId) {
@@ -352,6 +348,31 @@ export class WorkflowyClient {
 		});
 		const response = await this.requestLlmJson<Record<string, unknown>>(`/read/${encodeURIComponent(identifier)}/?${query.toString()}`);
 		return this.parseLlmNode(response);
+	}
+
+	async getCompleteNodeTreeForReverseSync(rawIdentifier: string): Promise<{
+		node: WorkflowyNode;
+		llmRoot: WorkflowyLlmNode;
+	}> {
+		const identifier = normalizeWorkflowyIdentifier(rawIdentifier);
+		const llmRoot = await this.readLlmDocument(identifier, WorkflowyClient.llmSubtreeDepth);
+		await this.hydrateLlmTreeToDepth(llmRoot, null);
+		if (this.llmTreeHasTruncation(llmRoot)) {
+			throw new Error("Workflowy returned an incomplete subtree, so mirror safety could not be verified.");
+		}
+		return {
+			node: this.buildWorkflowyTreeFromLlm(identifier, llmRoot, null, true),
+			llmRoot,
+		};
+	}
+
+	async getMirrorAwareNode(rawIdentifier: string): Promise<WorkflowyNode> {
+		const identifier = normalizeWorkflowyIdentifier(rawIdentifier);
+		const response = await this.requestJson<WorkflowyNodeResponse>(
+			`/nodes/${encodeURIComponent(identifier)}`,
+			{ baseUrl: this.mirrorApiBaseUrl },
+		);
+		return response.node;
 	}
 
 	async editLlmDocument(rootRef: string, operations: WorkflowyLlmEditOperation[]): Promise<void> {
@@ -621,6 +642,7 @@ export class WorkflowyClient {
 			node.name = expandedNode.name;
 			node.note = expandedNode.note;
 			node.layoutMode = expandedNode.layoutMode;
+			node.mirrorOriginRef = expandedNode.mirrorOriginRef;
 			node.completed = expandedNode.completed;
 			node.hasMoreChildren = expandedNode.hasMoreChildren;
 			node.children = expandedNode.children;
@@ -649,6 +671,9 @@ export class WorkflowyClient {
 			parent_id: parentId,
 			data: {
 				layoutMode: node.layoutMode,
+				...(node.mirrorOriginRef !== undefined
+					? { mirror: { origin_id: node.mirrorOriginRef } }
+					: {}),
 			},
 			createdAt: 0,
 			modifiedAt: 0,
@@ -1172,15 +1197,8 @@ export class WorkflowyClient {
 		throw new Error("Workflowy LLM API request failed after retrying.");
 	}
 
-	private async requestBetaStatus(path: string, body: Record<string, unknown>): Promise<void> {
-		const response = await this.requestJson<WorkflowyStatusResponse>(
-			path,
-			{
-				method: "POST",
-				body,
-				baseUrl: "https://beta.workflowy.com/api/beta",
-			},
-		);
+	private async requestStatus(path: string, method: "POST" | "DELETE"): Promise<void> {
+		const response = await this.requestJson<WorkflowyStatusResponse>(path, { method });
 
 		if (response.status !== "ok") {
 			throw new Error("Workflowy did not confirm the requested change.");
@@ -1257,12 +1275,16 @@ export class WorkflowyClient {
 
 		const [ref, rawName] = rootEntry;
 		const childValues = Array.isArray(value.c) ? value.c : [];
+		const hasMirrorMarker = Object.prototype.hasOwnProperty.call(value, "m");
 
 		return {
 			ref,
 			name: String(rawName),
 			note: typeof value.d === "string" ? value.d : null,
 			layoutMode: typeof value.l === "string" ? value.l : undefined,
+			...(hasMirrorMarker
+				? { mirrorOriginRef: typeof value.m === "string" ? value.m : null }
+				: {}),
 			completed: value.x === 1,
 			hasMoreChildren: value["+"] === 1,
 			children: childValues
